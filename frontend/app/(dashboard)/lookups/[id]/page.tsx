@@ -1,0 +1,389 @@
+'use client';
+
+import { useState } from 'react';
+import { useParams, useRouter } from 'next/navigation';
+import Link from 'next/link';
+import toast from 'react-hot-toast';
+import {
+  ArrowLeft,
+  Building2,
+  CheckCircle2,
+  ExternalLink,
+  PlayCircle,
+  Trash2,
+  Users,
+} from 'lucide-react';
+import { Card, CardHeader } from '@/components/common/Card';
+import { Button } from '@/components/common/Button';
+import { Modal } from '@/components/common/Modal';
+import { FullPageSpinner } from '@/components/common/Spinner';
+import { ProcessingProgress } from '@/components/lookups/ProcessingProgress';
+import { SourceBadge } from '@/components/companies/SourceBadge';
+import { useFetch } from '@/hooks/useFetch';
+import { apiClient, getApiError } from '@/lib/api-client';
+import { formatDate, formatRelative, STATUS_STYLES } from '@/lib/utils';
+import type { Campaign, Company } from '@/types';
+
+export default function LookupDetailPage() {
+  const params = useParams<{ id: string }>();
+  const router = useRouter();
+  const id = params.id;
+
+  const { data, loading, error, refresh } = useFetch<{ campaign: Campaign }>(
+    id ? `/lookups/${id}` : null
+  );
+
+  const companiesQ = useFetch<{ companies: Array<Company> }>(
+    id ? `/lookups/${id}/companies` : null
+  );
+
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  if (loading) return <FullPageSpinner />;
+  if (error) {
+    return (
+      <div className="rounded-lg border border-red-100 bg-red-50 px-3 py-2 text-sm text-red-700">
+        {error}
+      </div>
+    );
+  }
+  if (!data?.campaign) return null;
+
+  const c = data.campaign;
+  const isPending = c.status === 'pending';
+  const showProgress = c.status === 'processing';
+  const summary = c.matchSummary;
+  const needsExternal = summary
+    ? Math.max(0, summary.total_companies - summary.with_contacts_now)
+    : 0;
+
+  async function findMore() {
+    setStarting(true);
+    try {
+      const res = await apiClient.post<{
+        enqueued: number;
+        skipped: number;
+        message: string;
+      }>(`/lookups/${id}/process`);
+      toast.success(res.message);
+      refresh();
+      companiesQ.refresh();
+    } catch (err) {
+      toast.error(getApiError(err));
+    } finally {
+      setStarting(false);
+    }
+  }
+
+  async function deleteLookup() {
+    setDeleting(true);
+    try {
+      await apiClient.delete(`/lookups/${id}`);
+      toast.success('Lookup deleted');
+      router.push('/lookups');
+    } catch (err) {
+      toast.error(getApiError(err));
+      setDeleting(false);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <Link
+        href="/lookups"
+        className="inline-flex items-center gap-1 text-sm text-gray-500 hover:text-gray-700"
+      >
+        <ArrowLeft className="w-4 h-4" />
+        Back to lookups
+      </Link>
+
+      <div className="flex items-start justify-between gap-4 flex-wrap">
+        <div className="min-w-0">
+          <div className="flex items-center gap-3 flex-wrap">
+            <h1 className="text-3xl font-semibold text-gray-900">{c.name}</h1>
+            <span
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${
+                STATUS_STYLES[c.status] || STATUS_STYLES.pending
+              }`}
+            >
+              {c.status}
+            </span>
+          </div>
+          {c.description && (
+            <p className="text-sm text-gray-500 mt-1.5 max-w-2xl">{c.description}</p>
+          )}
+          <p className="text-xs text-gray-400 mt-2">
+            Created {formatDate(c.created_at)} · {formatRelative(c.created_at)}
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {isPending && (
+            <Button
+              onClick={findMore}
+              loading={starting}
+              leftIcon={<PlayCircle className="w-4 h-4" />}
+            >
+              {needsExternal > 0
+                ? `Find more contacts (${needsExternal})`
+                : 'Start processing'}
+            </Button>
+          )}
+          <Button
+            variant="ghost"
+            onClick={() => setConfirmDelete(true)}
+            leftIcon={<Trash2 className="w-4 h-4" />}
+          >
+            Delete
+          </Button>
+        </div>
+      </div>
+
+      {summary && (
+        <div className="grid gap-4 sm:grid-cols-3">
+          <SummaryCard
+            label="Total companies"
+            value={summary.total_companies}
+            tone="neutral"
+          />
+          <SummaryCard
+            label="Already in internal DB"
+            value={summary.with_contacts_now}
+            tone="success"
+          />
+          <SummaryCard
+            label="Need external search"
+            value={needsExternal}
+            tone={needsExternal > 0 ? 'warning' : 'neutral'}
+          />
+        </div>
+      )}
+
+      {showProgress && <ProcessingProgress campaignId={c.id} onComplete={refresh} />}
+
+      <Card>
+        <CardHeader
+          title="Companies in this lookup"
+          description="Match results from the global internal database."
+        />
+        {companiesQ.loading ? (
+          <FullPageSpinner />
+        ) : (companiesQ.data?.companies?.length ?? 0) === 0 ? (
+          <p className="text-sm text-gray-500">No companies attached yet.</p>
+        ) : (
+          <div className="overflow-x-auto -mx-6">
+            <table className="min-w-full divide-y divide-gray-200">
+              <thead className="bg-gray-50">
+                <tr>
+                  <Th className="pl-6">Company</Th>
+                  <Th>Domain</Th>
+                  <Th>Match</Th>
+                  <Th>Matched members</Th>
+                  <Th className="pr-6 text-right">Open</Th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {companiesQ.data!.companies.map((co) => {
+                  const hasContacts = (co.contact_count ?? 0) > 0;
+                  return (
+                    <tr key={co.id}>
+                      <td className="px-4 py-3 pl-6">
+                        <div className="flex items-center gap-2.5">
+                          <div className="w-8 h-8 rounded-lg bg-gray-100 flex items-center justify-center">
+                            <Building2 className="w-4 h-4 text-gray-500" />
+                          </div>
+                          <span className="text-sm font-medium text-gray-900">{co.name}</span>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-sm text-gray-600">{co.domain || '—'}</td>
+                      <td className="px-4 py-3">
+                        {hasContacts ? (
+                          <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700">
+                            <CheckCircle2 className="w-3.5 h-3.5" /> Internal match
+                          </span>
+                        ) : (
+                          <span className="text-xs text-amber-700">Not in DB yet</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-sm">
+                        {hasContacts ? (
+                          <div className="space-y-1">
+                            <span className="inline-flex items-center gap-1.5 text-gray-700">
+                              <Users className="w-3.5 h-3.5 text-gray-400" />
+                              {co.contact_count ?? 0}
+                            </span>
+                            <div className="space-y-0.5">
+                              {(co.contacts || []).slice(0, 3).map((contact) => (
+                                <div key={contact.id} className="text-xs text-gray-600">
+                                  <span className="font-medium text-gray-800">
+                                    {contact.name || contact.email || 'Unnamed contact'}
+                                  </span>
+                                  {contact.title && <span> · {contact.title}</span>}
+                                </div>
+                              ))}
+                              {(co.contact_count ?? 0) > 3 && (
+                                <div className="text-xs text-gray-500">
+                                  +{(co.contact_count ?? 0) - 3} more
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="inline-flex items-center gap-1.5 text-gray-500">
+                            <Users className="w-3.5 h-3.5 text-gray-400" />
+                            0
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 pr-6 text-right">
+                        <Link
+                          href={`/companies/${co.id}`}
+                          className="inline-flex items-center gap-1 text-sm text-brand-600 hover:text-brand-700"
+                        >
+                          View
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </Link>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+
+      <div className="grid gap-5 lg:grid-cols-2">
+        <Card>
+          <CardHeader title="Configuration" />
+          <dl className="text-sm divide-y divide-gray-100">
+            <Row label="Companies in CSV" value={c.csv_row_count.toLocaleString()} />
+            <Row
+              label="Phone enrichment"
+              value={c.phone_numbers_enabled ? 'Enabled' : 'Disabled'}
+            />
+            {c.completed_at && (
+              <Row label="Completed" value={formatDate(c.completed_at, 'PP p')} />
+            )}
+          </dl>
+        </Card>
+
+        <Card>
+          <CardHeader title="Role mix" />
+          {!c.roleSelections || c.roleSelections.length === 0 ? (
+            <p className="text-sm text-gray-500">No roles configured.</p>
+          ) : (
+            <ul className="text-sm divide-y divide-gray-100">
+              {c.roleSelections.map((r) => (
+                <li key={r.role} className="flex items-center justify-between py-2.5">
+                  <span className="text-gray-700">{r.role}</span>
+                  <span className="text-gray-900 font-medium tabular-nums">
+                    {r.requested_count}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+
+        <Card className="lg:col-span-2">
+          <CardHeader
+            title="Source breakdown"
+            description="Contacts grouped by where they came from."
+          />
+          {!c.sourceBreakdown || Object.keys(c.sourceBreakdown).length === 0 ? (
+            <p className="text-sm text-gray-500">No contacts associated yet.</p>
+          ) : (
+            <div className="flex flex-wrap gap-3">
+              {Object.entries(c.sourceBreakdown).map(([source, count]) => (
+                <div
+                  key={source}
+                  className="flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2"
+                >
+                  <SourceBadge source={source} />
+                  <span className="text-sm font-medium text-gray-900 tabular-nums">{count}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+      </div>
+
+      <Modal
+        open={confirmDelete}
+        onClose={() => !deleting && setConfirmDelete(false)}
+        title="Delete lookup"
+        description="This deletes the lookup record. Companies and contacts in the internal database are NOT removed."
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              onClick={() => setConfirmDelete(false)}
+              disabled={deleting}
+            >
+              Cancel
+            </Button>
+            <Button variant="danger" onClick={deleteLookup} loading={deleting}>
+              Delete lookup
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-gray-600">
+          You are about to delete <span className="font-semibold">{c.name}</span>.
+        </p>
+      </Modal>
+    </div>
+  );
+}
+
+function Row({ label, value }: { label: string; value: React.ReactNode }) {
+  return (
+    <div className="flex items-center justify-between py-2.5">
+      <dt className="text-gray-500">{label}</dt>
+      <dd className="text-gray-900 font-medium">{value}</dd>
+    </div>
+  );
+}
+
+function Th({ children, className = '' }: { children: React.ReactNode; className?: string }) {
+  return (
+    <th
+      scope="col"
+      className={`px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-gray-500 ${className}`}
+    >
+      {children}
+    </th>
+  );
+}
+
+function SummaryCard({
+  label,
+  value,
+  tone,
+}: {
+  label: string;
+  value: number;
+  tone: 'neutral' | 'success' | 'warning';
+}) {
+  const colors = {
+    neutral: 'bg-gray-50 text-gray-900',
+    success: 'bg-emerald-50 text-emerald-900',
+    warning: 'bg-amber-50 text-amber-900',
+  } as const;
+  const labelColors = {
+    neutral: 'text-gray-500',
+    success: 'text-emerald-700',
+    warning: 'text-amber-700',
+  } as const;
+  return (
+    <div className={`rounded-xl border border-gray-100 px-5 py-4 ${colors[tone]}`}>
+      <p className={`text-xs uppercase tracking-wide font-semibold ${labelColors[tone]}`}>
+        {label}
+      </p>
+      <p className="text-3xl font-semibold mt-2 tabular-nums">{value}</p>
+    </div>
+  );
+}
