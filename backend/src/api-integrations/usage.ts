@@ -106,112 +106,22 @@ const probeApollo: Probe = async (apiKey) => {
   }
 };
 
-const probeLusha: Probe = async (apiKey) => {
+// Tavily has no dedicated "account" endpoint, so we validate the key by
+// running the smallest possible search. A 401/403 → invalid key; anything
+// else (even a 0-result search) → key is good.
+const probeTavily: Probe = async (apiKey) => {
   try {
-    // Lusha doesn't expose a credits endpoint publicly; do a cheap validation call.
-    await axios.get('https://api.lusha.com/company', {
-      params: { domain: 'example.com' },
-      headers: { api_key: apiKey },
-      timeout: 10000,
-      validateStatus: (s) => s < 500, // 404 (company not found) is fine — key is valid
-    });
-    return okEmpty();
-  } catch (err: any) {
-    if (err.response?.status === 401 || err.response?.status === 403) {
-      return fail('Invalid Lusha API key');
-    }
-    return fail(err.message);
-  }
-};
-
-const probeProxycurl: Probe = async (apiKey) => {
-  try {
-    const { data } = await axios.get('https://nubela.co/proxycurl/api/credit-balance', {
-      headers: { Authorization: `Bearer ${apiKey}` },
-      timeout: 10000,
-    });
-    const remaining = typeof data?.credit_balance === 'number' ? data.credit_balance : null;
-    return {
-      ok: true,
-      usage: { creditsRemaining: remaining },
-    };
-  } catch (err: any) {
-    return fail(err.response?.data?.description || err.message);
-  }
-};
-
-const probeDatagma: Probe = async (apiKey) => {
-  try {
-    // Datagma doesn't publicly expose a credits endpoint; validate by hitting
-    // a cheap company-info call. 200/404 both indicate a working key.
-    const res = await axios.get(
-      'https://gateway.datagma.net/api/ingress/v8/companyInfo',
-      {
-        params: { company: 'example.com', apiId: apiKey },
-        timeout: 10000,
-        validateStatus: (s) => s < 500,
-      }
+    await axios.post(
+      'https://api.tavily.com/search',
+      { api_key: apiKey, query: 'ping', max_results: 1, search_depth: 'basic' },
+      { timeout: 10000 }
     );
-    if (res.status === 401 || res.status === 403) return fail('Invalid Datagma API key');
     return okEmpty();
   } catch (err: any) {
-    return fail(err.message);
-  }
-};
-
-const probeSkrapp: Probe = async (apiKey) => {
-  try {
-    const res = await axios.get('https://api.skrapp.io/api/v3/profile', {
-      headers: { 'X-Access-Key': apiKey },
-      timeout: 10000,
-      validateStatus: (s) => s < 500,
-    });
-    if (res.status === 401 || res.status === 403) return fail('Invalid Skrapp API key');
-    const remaining =
-      typeof res.data?.remainingQuota === 'number'
-        ? res.data.remainingQuota
-        : typeof res.data?.credits_remaining === 'number'
-          ? res.data.credits_remaining
-          : null;
-    const used =
-      typeof res.data?.usedQuota === 'number'
-        ? res.data.usedQuota
-        : typeof res.data?.credits_used === 'number'
-          ? res.data.credits_used
-          : null;
-    return {
-      ok: true,
-      usage: {
-        creditsRemaining: remaining,
-        creditsUsed: used,
-        planName: res.data?.plan || res.data?.plan_name || null,
-      },
-    };
-  } catch (err: any) {
-    return fail(err.message);
-  }
-};
-
-const probeProspeo: Probe = async (apiKey) => {
-  try {
-    const { data } = await axios.get('https://api.prospeo.io/account-information', {
-      headers: { 'X-KEY': apiKey },
-      timeout: 10000,
-    });
-    if (data?.error) return fail(data.error_code || 'Invalid Prospeo API key');
-    const resp = data?.response;
-    return {
-      ok: true,
-      usage: {
-        creditsRemaining: resp?.remaining_credits ?? null,
-        creditsUsed: resp?.used_credits ?? null,
-        planName: resp?.current_plan ?? null,
-        resetAt: resp?.next_quota_renewal_date ?? null,
-      },
-    };
-  } catch (err: any) {
-    if (err.response?.status === 401) return fail('Invalid Prospeo API key');
-    return fail(err.message);
+    const status = err.response?.status;
+    if (status === 401 || status === 403) return fail('Invalid Tavily API key');
+    const msg = err.response?.data?.detail || err.response?.data?.error || err.message;
+    return fail(msg || 'Tavily probe failed');
   }
 };
 
@@ -219,11 +129,7 @@ const PROBES: Record<string, Probe> = {
   hunter: probeHunter,
   snov: probeSnov,
   apollo: probeApollo,
-  lusha: probeLusha,
-  proxycurl: probeProxycurl,
-  datagma: probeDatagma,
-  skrapp: probeSkrapp,
-  prospeo: probeProspeo,
+  tavily: probeTavily,
 };
 
 export async function probeUsage(service: string, apiKey: string): Promise<UsageProbeResult> {

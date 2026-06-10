@@ -4,8 +4,8 @@ import cors from 'cors';
 import helmet from 'helmet';
 
 import { validateEnv, config } from './config/env';
-import { initDatabase } from './config/database';
-import { initRedis } from './config/redis';
+import { initDatabase, closeDatabase } from './config/database';
+import { initRedis, closeRedis } from './config/redis';
 
 import { errorHandler } from './middleware/errorHandler';
 import { requestLogger } from './middleware/logging';
@@ -20,6 +20,7 @@ import teamRoutes from './routes/team.routes';
 import integrationRoutes from './routes/integrations.routes';
 import healthRoutes from './routes/health.routes';
 import companiesRoutes from './routes/companies.routes';
+import quotaRoutes from './routes/quota.routes';
 
 import { logger } from './utils/logger';
 
@@ -41,6 +42,7 @@ app.use('/api/leads', authMiddleware, leadRoutes);
 app.use('/api/team', authMiddleware, teamRoutes);
 app.use('/api/integrations', authMiddleware, integrationRoutes);
 app.use('/api/companies', authMiddleware, companiesRoutes);
+app.use('/api', authMiddleware, quotaRoutes);
 
 app.use(errorHandler);
 
@@ -58,17 +60,40 @@ async function start(): Promise<void> {
     await initDatabase();
     await initRedis();
 
-    app.listen(config.port, () => {
+    const server = app.listen(config.port, () => {
       logger.info(`ContactOS backend listening on http://localhost:${config.port}`);
     });
+
+    // Graceful shutdown: stop accepting new connections, finish in-flight
+    // requests, then close database and Redis before exiting.
+    async function shutdown(signal: string) {
+      logger.info({ signal }, 'Graceful shutdown initiated');
+      server.close(async () => {
+        logger.info('HTTP server closed');
+        try {
+          await closeDatabase();
+          await closeRedis();
+          logger.info('All connections closed — exiting');
+        } catch (err) {
+          logger.error({ err }, 'Error during connection cleanup');
+        }
+        process.exit(0);
+      });
+
+      // Force exit after 30s if graceful shutdown stalls
+      setTimeout(() => {
+        logger.error('Forced exit after shutdown timeout');
+        process.exit(1);
+      }, 30000).unref();
+    }
+
+    process.on('SIGINT', () => shutdown('SIGINT'));
+    process.on('SIGTERM', () => shutdown('SIGTERM'));
   } catch (err) {
     logger.error({ err }, 'Failed to start server');
     process.exit(1);
   }
 }
-
-process.on('SIGINT', () => process.exit(0));
-process.on('SIGTERM', () => process.exit(0));
 
 start();
 

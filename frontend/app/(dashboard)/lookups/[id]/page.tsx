@@ -10,8 +10,11 @@ import {
   CheckCircle2,
   ExternalLink,
   PlayCircle,
+  RefreshCw,
+  Search,
   Trash2,
   Users,
+  X,
 } from 'lucide-react';
 import { Card, CardHeader } from '@/components/common/Card';
 import { Button } from '@/components/common/Button';
@@ -22,7 +25,7 @@ import { SourceBadge } from '@/components/companies/SourceBadge';
 import { useFetch } from '@/hooks/useFetch';
 import { apiClient, getApiError } from '@/lib/api-client';
 import { formatDate, formatRelative, STATUS_STYLES } from '@/lib/utils';
-import type { Campaign, Company } from '@/types';
+import type { Campaign, Company, Contact } from '@/types';
 
 export default function LookupDetailPage() {
   const params = useParams<{ id: string }>();
@@ -40,6 +43,16 @@ export default function LookupDetailPage() {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [starting, setStarting] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [extracting, setExtracting] = useState(false);
+  const [findingFor, setFindingFor] = useState<Set<string>>(new Set());
+  const [contactToDelete, setContactToDelete] = useState<
+    | { id: string; companyId: string; label: string }
+    | null
+  >(null);
+  const [deletingContact, setDeletingContact] = useState(false);
+  const [urlPromptFor, setUrlPromptFor] = useState<{ id: string; name: string } | null>(null);
+  const [urlInput, setUrlInput] = useState('');
+  const [submittingUrl, setSubmittingUrl] = useState(false);
 
   if (loading) return <FullPageSpinner />;
   if (error) {
@@ -58,6 +71,16 @@ export default function LookupDetailPage() {
   const needsExternal = summary
     ? Math.max(0, summary.total_companies - summary.with_contacts_now)
     : 0;
+
+  // Partition companies: deferred bucket (no URL provided in CSV → waiting on
+  // the user to supply one) is rendered below the main results table.
+  const allCompanies = companiesQ.data?.companies || [];
+  const deferredCompanies = allCompanies.filter(
+    (co) => co.domain_source === 'pending_user_action'
+  );
+  const enrichedCompanies = allCompanies.filter(
+    (co) => co.domain_source !== 'pending_user_action'
+  );
 
   async function findMore() {
     setStarting(true);
@@ -86,6 +109,72 @@ export default function LookupDetailPage() {
     } catch (err) {
       toast.error(getApiError(err));
       setDeleting(false);
+    }
+  }
+
+  async function extractRemaining() {
+    setExtracting(true);
+    try {
+      const res = await apiClient.post<{ enqueued: number; message: string }>(
+        `/lookups/${id}/enrich-remaining`
+      );
+      toast.success(res.message);
+      refresh();
+      companiesQ.refresh();
+    } catch (err) {
+      toast.error(getApiError(err));
+    } finally {
+      setExtracting(false);
+    }
+  }
+
+  async function findMoreForCompany(companyId: string, url?: string) {
+    setFindingFor((prev) => new Set(prev).add(companyId));
+    try {
+      const res = await apiClient.post<{ enqueued: number; message: string }>(
+        `/lookups/${id}/companies/${companyId}/enrich`,
+        url ? { url } : undefined
+      );
+      toast.success(res.message);
+      refresh();
+      companiesQ.refresh();
+    } catch (err) {
+      toast.error(getApiError(err));
+    } finally {
+      setFindingFor((prev) => {
+        const next = new Set(prev);
+        next.delete(companyId);
+        return next;
+      });
+    }
+  }
+
+  async function submitDeferredUrl() {
+    if (!urlPromptFor || !urlInput.trim()) return;
+    setSubmittingUrl(true);
+    try {
+      await findMoreForCompany(urlPromptFor.id, urlInput.trim());
+      setUrlPromptFor(null);
+      setUrlInput('');
+    } finally {
+      setSubmittingUrl(false);
+    }
+  }
+
+  async function confirmDeleteContact() {
+    if (!contactToDelete) return;
+    setDeletingContact(true);
+    try {
+      await apiClient.delete(
+        `/companies/${contactToDelete.companyId}/contacts/${contactToDelete.id}`
+      );
+      toast.success('Contact removed. Click "Find more" to search for a replacement.');
+      setContactToDelete(null);
+      companiesQ.refresh();
+    } catch (err) {
+      toast.error(getApiError(err));
+    } finally {
+      setDeletingContact(false);
     }
   }
 
@@ -131,6 +220,16 @@ export default function LookupDetailPage() {
                 : 'Start processing'}
             </Button>
           )}
+          {!isPending && c.status !== 'processing' && (
+            <Button
+              variant="secondary"
+              onClick={extractRemaining}
+              loading={extracting}
+              leftIcon={<RefreshCw className="w-4 h-4" />}
+            >
+              Extract remaining
+            </Button>
+          )}
           <Button
             variant="ghost"
             onClick={() => setConfirmDelete(true)}
@@ -170,8 +269,12 @@ export default function LookupDetailPage() {
         />
         {companiesQ.loading ? (
           <FullPageSpinner />
-        ) : (companiesQ.data?.companies?.length ?? 0) === 0 ? (
-          <p className="text-sm text-gray-500">No companies attached yet.</p>
+        ) : enrichedCompanies.length === 0 ? (
+          <p className="text-sm text-gray-500">
+            {deferredCompanies.length > 0
+              ? 'All rows are awaiting a URL — see the deferred section below.'
+              : 'No companies attached yet.'}
+          </p>
         ) : (
           <div className="overflow-x-auto -mx-6">
             <table className="min-w-full divide-y divide-gray-200">
@@ -181,11 +284,11 @@ export default function LookupDetailPage() {
                   <Th>Domain</Th>
                   <Th>Match</Th>
                   <Th>Matched members</Th>
-                  <Th className="pr-6 text-right">Open</Th>
+                  <Th className="pr-6 text-right">Actions</Th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {companiesQ.data!.companies.map((co) => {
+                {enrichedCompanies.map((co) => {
                   const hasContacts = (co.contact_count ?? 0) > 0;
                   return (
                     <tr key={co.id}>
@@ -215,12 +318,49 @@ export default function LookupDetailPage() {
                               {co.contact_count ?? 0}
                             </span>
                             <div className="space-y-0.5">
-                              {(co.contacts || []).slice(0, 3).map((contact) => (
-                                <div key={contact.id} className="text-xs text-gray-600">
-                                  <span className="font-medium text-gray-800">
-                                    {contact.name || contact.email || 'Unnamed contact'}
-                                  </span>
-                                  {contact.title && <span> · {contact.title}</span>}
+                              {(co.contacts || []).slice(0, 3).map((contact: Contact) => (
+                                <div
+                                  key={contact.id}
+                                  className="group flex items-start gap-1.5 text-xs text-gray-600"
+                                >
+                                  <div className="flex-1 min-w-0">
+                                    <span className="font-medium text-gray-800">
+                                      {contact.name || contact.email || 'Unnamed contact'}
+                                    </span>
+                                    {contact.title && (
+                                      <span>
+                                        {' · '}
+                                        <span className="font-semibold text-gray-900">
+                                          {contact.title}
+                                        </span>
+                                      </span>
+                                    )}
+                                    {co.requested_role &&
+                                      contact.title &&
+                                      co.requested_role.toLowerCase() !==
+                                        contact.title.toLowerCase() && (
+                                        <span className="ml-2 inline-flex items-center rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700">
+                                          Requested: {co.requested_role}
+                                        </span>
+                                      )}
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setContactToDelete({
+                                        id: contact.id,
+                                        companyId: co.id,
+                                        label:
+                                          contact.name ||
+                                          contact.email ||
+                                          'this contact',
+                                      })
+                                    }
+                                    className="opacity-0 group-hover:opacity-100 text-gray-400 hover:text-red-600 transition-opacity shrink-0 mt-0.5"
+                                    title="Remove this contact"
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                  </button>
                                 </div>
                               ))}
                               {(co.contact_count ?? 0) > 3 && (
@@ -238,13 +378,31 @@ export default function LookupDetailPage() {
                         )}
                       </td>
                       <td className="px-4 py-3 pr-6 text-right">
-                        <Link
-                          href={`/companies/${co.id}`}
-                          className="inline-flex items-center gap-1 text-sm text-brand-600 hover:text-brand-700"
-                        >
-                          View
-                          <ExternalLink className="w-3.5 h-3.5" />
-                        </Link>
+                        <div className="inline-flex items-center gap-3">
+                          <button
+                            type="button"
+                            onClick={() => findMoreForCompany(co.id)}
+                            disabled={
+                              findingFor.has(co.id) || c.status === 'processing'
+                            }
+                            className="inline-flex items-center gap-1 text-sm text-brand-600 hover:text-brand-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                            title="Search for more contacts at this company"
+                          >
+                            <Search
+                              className={`w-3.5 h-3.5 ${
+                                findingFor.has(co.id) ? 'animate-spin' : ''
+                              }`}
+                            />
+                            {findingFor.has(co.id) ? 'Finding…' : 'Find more'}
+                          </button>
+                          <Link
+                            href={`/companies/${co.id}`}
+                            className="inline-flex items-center gap-1 text-sm text-gray-600 hover:text-gray-900"
+                          >
+                            View
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </Link>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -254,6 +412,97 @@ export default function LookupDetailPage() {
           </div>
         )}
       </Card>
+
+      {deferredCompanies.length > 0 && (
+        <Card>
+          <CardHeader
+            title={`Companies needing a URL (${deferredCompanies.length})`}
+            description="These rows didn't include a website in the CSV. Click Get leads and provide a URL to run the waterfall for that company."
+          />
+          <div className="overflow-x-auto -mx-6">
+            <table className="min-w-full divide-y divide-gray-200">
+              <thead className="bg-gray-50">
+                <tr>
+                  <Th className="pl-6">Company</Th>
+                  <Th>Segment</Th>
+                  <Th className="pr-6 text-right">Actions</Th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {deferredCompanies.map((co) => (
+                  <tr key={co.id}>
+                    <td className="px-4 py-3 pl-6">
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-8 h-8 rounded-lg bg-amber-50 flex items-center justify-center">
+                          <Building2 className="w-4 h-4 text-amber-600" />
+                        </div>
+                        <span className="text-sm font-medium text-gray-900">{co.name}</span>
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 text-sm text-gray-600">{co.segment || '—'}</td>
+                    <td className="px-4 py-3 pr-6 text-right">
+                      <Button
+                        size="sm"
+                        onClick={() => {
+                          setUrlPromptFor({ id: co.id, name: co.name });
+                          setUrlInput('');
+                        }}
+                        disabled={findingFor.has(co.id) || c.status === 'processing'}
+                        leftIcon={<Search className="w-3.5 h-3.5" />}
+                      >
+                        {findingFor.has(co.id) ? 'Finding…' : 'Get leads'}
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
+
+      <Modal
+        open={!!urlPromptFor}
+        onClose={() => !submittingUrl && setUrlPromptFor(null)}
+        title={urlPromptFor ? `Find leads for ${urlPromptFor.name}` : ''}
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-gray-600">
+            Provide the company&apos;s website URL. The waterfall (Hunter → Snov → Apollo) will
+            then run against this domain.
+          </p>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Website URL</label>
+            <input
+              type="text"
+              value={urlInput}
+              onChange={(e) => setUrlInput(e.target.value)}
+              placeholder="https://example.com"
+              className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none focus:ring-1 focus:ring-brand-500"
+              autoFocus
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && urlInput.trim()) submitDeferredUrl();
+              }}
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button
+              variant="ghost"
+              onClick={() => setUrlPromptFor(null)}
+              disabled={submittingUrl}
+            >
+              Cancel
+            </Button>
+            <Button
+              onClick={submitDeferredUrl}
+              loading={submittingUrl}
+              disabled={!urlInput.trim()}
+            >
+              Run waterfall
+            </Button>
+          </div>
+        </div>
+      </Modal>
 
       <div className="grid gap-5 lg:grid-cols-2">
         <Card>
@@ -333,6 +582,39 @@ export default function LookupDetailPage() {
       >
         <p className="text-sm text-gray-600">
           You are about to delete <span className="font-semibold">{c.name}</span>.
+        </p>
+      </Modal>
+
+      <Modal
+        open={!!contactToDelete}
+        onClose={() => !deletingContact && setContactToDelete(null)}
+        title="Remove contact"
+        description="The contact will be removed from your team's database. You can then click 'Find more' for that company to search for a different person."
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              onClick={() => setContactToDelete(null)}
+              disabled={deletingContact}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              onClick={confirmDeleteContact}
+              loading={deletingContact}
+            >
+              Remove contact
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-gray-600">
+          Remove{' '}
+          <span className="font-semibold">
+            {contactToDelete?.label || 'this contact'}
+          </span>
+          ?
         </p>
       </Modal>
     </div>

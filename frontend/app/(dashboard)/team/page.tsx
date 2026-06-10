@@ -8,11 +8,14 @@ import { FullPageSpinner } from '@/components/common/Spinner';
 import { Modal } from '@/components/common/Modal';
 import { AddMemberModal } from '@/components/team/AddMemberModal';
 import { MembersList } from '@/components/team/MembersList';
+import { ApolloQuotaPanel } from '@/components/team/ApolloQuotaPanel';
 import { useFetch } from '@/hooks/useFetch';
 import { apiClient, getApiError } from '@/lib/api-client';
+import { useAuthStore } from '@/store/authStore';
 import type { TeamMember } from '@/types';
 
 export default function TeamPage() {
+  const isAdmin = useAuthStore((s) => s.user?.role === 'admin');
   const { data, loading, error, refresh } = useFetch<{ members: TeamMember[] }>(
     '/team/members'
   );
@@ -103,6 +106,8 @@ export default function TeamPage() {
           Leads already assigned to them will be unassigned.
         </p>
       </Modal>
+
+      {isAdmin && <ApolloQuotaPanel />}
     </div>
   );
 }

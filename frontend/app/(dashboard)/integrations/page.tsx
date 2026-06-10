@@ -5,27 +5,24 @@ import { FullPageSpinner } from '@/components/common/Spinner';
 import { ApiConnectModal } from '@/components/integrations/ApiConnectModal';
 import { CredentialsList } from '@/components/integrations/CredentialsList';
 import { useFetch } from '@/hooks/useFetch';
-import type { Integration } from '@/types';
+import type { ServiceIntegration } from '@/types';
 
 export default function IntegrationsPage() {
-  const { data, loading, error, refresh } = useFetch<{ integrations: Integration[] }>(
+  const { data, loading, error, refresh } = useFetch<{ services: ServiceIntegration[] }>(
     '/integrations'
   );
 
   const [modalService, setModalService] = useState<string | null>(null);
-  const [modalIsUpdate, setModalIsUpdate] = useState(false);
-
-  function openConnect(service: string, isUpdate: boolean) {
-    setModalService(service);
-    setModalIsUpdate(isUpdate);
-  }
 
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-3xl font-semibold text-gray-900">Integrations</h1>
         <p className="text-base text-gray-500 mt-2">
-          Connect data provider API keys. The waterfall queries each active provider in order.
+          Connect data provider API keys. The waterfall tries Hunter, then Snov, then Apollo
+          (paid), then Tavily (free web search, only used if the first three return nothing).
+          Add multiple keys per provider — when one runs out of credits, the next one is used
+          automatically.
         </p>
       </div>
 
@@ -37,8 +34,8 @@ export default function IntegrationsPage() {
         </div>
       ) : (
         <CredentialsList
-          integrations={data?.integrations || []}
-          onConnect={openConnect}
+          services={data?.services || []}
+          onAddKey={(service) => setModalService(service)}
           onChanged={refresh}
         />
       )}
@@ -46,7 +43,6 @@ export default function IntegrationsPage() {
       <ApiConnectModal
         open={!!modalService}
         service={modalService}
-        isUpdate={modalIsUpdate}
         onClose={() => setModalService(null)}
         onSaved={() => {
           setModalService(null);

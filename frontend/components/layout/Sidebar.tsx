@@ -14,7 +14,16 @@ import {
 import { cn } from '@/lib/utils';
 import { APP_NAME } from '@/lib/constants';
 
-const NAV = [
+interface NavItem {
+  href: string;
+  label: string;
+  icon: typeof LayoutDashboard;
+}
+
+// Every team member sees the same sidebar. Access scoping is enforced by
+// the backend at the row level (e.g. a non-admin's /companies returns only
+// companies that appear in lookups they created).
+const NAV: NavItem[] = [
   { href: '/dashboard', label: 'Overview', icon: LayoutDashboard },
   { href: '/lookups', label: 'Lookups', icon: Search },
   { href: '/companies', label: 'Companies', icon: Building2 },
@@ -26,6 +35,7 @@ const NAV = [
 
 export function Sidebar() {
   const pathname = usePathname();
+  const items = NAV;
 
   return (
     <aside className="hidden md:flex w-72 shrink-0 flex-col border-r border-slate-800 bg-slate-900">
@@ -41,7 +51,7 @@ export function Sidebar() {
       </div>
 
       <nav className="flex-1 px-4 py-6 space-y-3">
-        {NAV.map((item) => {
+        {items.map((item) => {
           const active =
             item.href === '/dashboard'
               ? pathname === '/dashboard'

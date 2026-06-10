@@ -37,9 +37,7 @@ export default function InternalDbPage() {
     try {
       const form = new FormData();
       form.append('csv', file);
-      const res = await apiClient.post<UploadResult>('/companies/upload', form, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-      });
+      const res = await apiClient.post<UploadResult>('/companies/upload', form);
       setResult(res);
       toast.success(
         `${res.companiesCreated} new companies, ${res.contactsCreated} new contacts added`

@@ -1,22 +1,22 @@
 import { ApiCard } from './ApiCard';
-import type { Integration } from '@/types';
+import type { ServiceIntegration } from '@/types';
 
 export function CredentialsList({
-  integrations,
-  onConnect,
+  services,
+  onAddKey,
   onChanged,
 }: {
-  integrations: Integration[];
-  onConnect: (service: string, isUpdate: boolean) => void;
+  services: ServiceIntegration[];
+  onAddKey: (service: string) => void;
   onChanged: () => void;
 }) {
   return (
     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-      {integrations.map((i) => (
+      {services.map((s) => (
         <ApiCard
-          key={i.serviceName}
-          integration={i}
-          onConnect={() => onConnect(i.serviceName, i.isConnected)}
+          key={s.serviceName}
+          service={s}
+          onAddKey={() => onAddKey(s.serviceName)}
           onChanged={onChanged}
         />
       ))}

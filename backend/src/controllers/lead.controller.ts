@@ -8,12 +8,13 @@ export async function listLeads(req: Request, res: Response, next: NextFunction)
   try {
     const teamId = req.user?.teamId;
     if (!teamId) throw new AuthError();
-    const { campaign_id, source, role, search, limit, offset } = req.query;
+    const { campaign_id, source, search, limit, offset } = req.query;
     const result = await leadService.listLeads({
       teamId,
       campaignId: campaign_id as string,
       source: source as string,
-      role: role as string,
+      role: req.user?.role as string,
+      userId: req.user?.userId as string,
       search: search as string,
       limit: limit ? parseInt(limit as string, 10) : undefined,
       offset: offset ? parseInt(offset as string, 10) : undefined,
@@ -27,7 +28,9 @@ export async function listLeads(req: Request, res: Response, next: NextFunction)
 export async function getLead(req: Request, res: Response, next: NextFunction) {
   try {
     const teamId = req.user?.teamId!;
-    const lead = await leadService.getLeadById(req.params.id, teamId);
+    const userId = req.user?.userId;
+    const role = req.user?.role;
+    const lead = await leadService.getLeadById(req.params.id, teamId, userId, role);
     sendResponse(res, 200, { lead });
   } catch (err) {
     next(err);
@@ -55,12 +58,13 @@ export async function bulkAssign(req: Request, res: Response, next: NextFunction
 export async function exportLeads(req: Request, res: Response, next: NextFunction) {
   try {
     const teamId = req.user?.teamId!;
-    const { campaign_id, source, role } = req.query;
+    const { campaign_id, source } = req.query;
     const result = await leadService.listLeads({
       teamId,
       campaignId: campaign_id as string,
       source: source as string,
-      role: role as string,
+      role: req.user?.role as string,
+      userId: req.user?.userId as string,
       limit: 100000,
     });
 
@@ -79,7 +83,9 @@ export async function exportLeads(req: Request, res: Response, next: NextFunctio
 export async function getStats(req: Request, res: Response, next: NextFunction) {
   try {
     const teamId = req.user?.teamId!;
-    const stats = await leadService.getLeadStats(teamId);
+    const userId = req.user?.userId;
+    const role = req.user?.role;
+    const stats = await leadService.getLeadStats(teamId, userId, role);
     sendResponse(res, 200, { stats });
   } catch (err) {
     next(err);

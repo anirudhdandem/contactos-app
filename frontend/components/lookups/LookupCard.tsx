@@ -1,9 +1,10 @@
 import Link from 'next/link';
-import { Calendar, FileText, Users } from 'lucide-react';
+import { Calendar, FileText, Users, User as UserIcon } from 'lucide-react';
 import { Card } from '@/components/common/Card';
 import { Badge } from '@/components/common/Badge';
 import { formatRelative, STATUS_STYLES } from '@/lib/utils';
 import type { Campaign } from '@/types';
+import { useAuth } from '@/hooks/useAuth';
 
 const STATUS_LABEL: Record<string, string> = {
   pending: 'Pending',
@@ -13,9 +14,12 @@ const STATUS_LABEL: Record<string, string> = {
 };
 
 export function LookupCard({ campaign }: { campaign: Campaign }) {
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'admin';
+
   return (
     <Link href={`/lookups/${campaign.id}`}>
-      <Card className="hover:border-brand-200 transition-colors cursor-pointer" padding="md">
+      <Card className="hover:border-brand-200 transition-colors cursor-pointer flex flex-col h-full" padding="md">
         <div className="flex items-start justify-between gap-3 mb-3">
           <div className="min-w-0">
             <h3 className="text-sm font-semibold text-gray-900 truncate">{campaign.name}</h3>
@@ -32,7 +36,7 @@ export function LookupCard({ campaign }: { campaign: Campaign }) {
           </span>
         </div>
 
-        <div className="grid grid-cols-3 gap-3 text-xs">
+        <div className="grid grid-cols-3 gap-3 text-xs flex-grow">
           <Metric icon={<FileText className="w-3.5 h-3.5" />} label="Rows" value={campaign.csv_row_count} />
           <Metric
             icon={<Users className="w-3.5 h-3.5" />}
@@ -46,11 +50,19 @@ export function LookupCard({ campaign }: { campaign: Campaign }) {
           />
         </div>
 
-        {campaign.phone_numbers_enabled && (
-          <div className="mt-3">
+        <div className="mt-3 flex items-center justify-between">
+          {campaign.phone_numbers_enabled ? (
             <Badge color="violet">Phone enrichment</Badge>
-          </div>
-        )}
+          ) : (
+            <div></div>
+          )}
+          {isAdmin && campaign.creator_name && (
+            <div className="flex items-center gap-1 text-xs text-gray-500">
+              <UserIcon className="w-3.5 h-3.5" />
+              <span className="truncate max-w-[120px]">{campaign.creator_name}</span>
+            </div>
+          )}
+        </div>
       </Card>
     </Link>
   );

@@ -19,6 +19,7 @@ export interface LeadFilters {
   search?: string;
   limit?: number;
   offset?: number;
+  userId?: string;
 }
 
 function contactRowToLead(row: any) {
@@ -44,9 +45,14 @@ function contactRowToLead(row: any) {
 }
 
 export async function listLeads(filters: LeadFilters) {
-  const { teamId, campaignId, source, search, limit = 100, offset = 0 } = filters;
+  const { teamId, campaignId, source, search, limit = 100, offset = 0, userId, role } = filters;
   const conditions = ['l.team_id = $1'];
   const params: any[] = [teamId];
+
+  if (role !== 'admin' && userId) {
+    params.push(userId);
+    conditions.push(`l.created_by = $${params.length}`);
+  }
 
   if (campaignId) {
     params.push(campaignId);
@@ -96,10 +102,10 @@ export async function listLeads(filters: LeadFilters) {
   };
 }
 
-export async function getLeadById(leadId: string, teamId: string) {
+export async function getLeadById(leadId: string, teamId: string, userId?: string, role?: string) {
   const result = await query(
     `SELECT ct.*, co.name AS company_name, co.url AS company_url, co.segment,
-            l.team_id, l.name AS lookup_name, lc.lookup_id
+            l.team_id, l.name AS lookup_name, lc.lookup_id, l.created_by
      FROM contacts ct
      JOIN companies co ON co.id = ct.company_id
      JOIN lookup_companies lc ON lc.company_id = co.id
@@ -111,6 +117,7 @@ export async function getLeadById(leadId: string, teamId: string) {
   if (result.rows.length === 0) throw new NotFoundError('Lead not found');
   const row = result.rows[0];
   if (row.team_id !== teamId) throw new ForbiddenError();
+  if (role !== 'admin' && userId && row.created_by !== userId) throw new ForbiddenError();
   return contactRowToLead(row);
 }
 
@@ -120,26 +127,30 @@ export async function bulkAssignLeads(): Promise<{ updated: number }> {
   return { updated: 0 };
 }
 
-export async function getLeadStats(teamId: string) {
+export async function getLeadStats(teamId: string, userId?: string, role?: string) {
+  const extraCondition = role !== 'admin' && userId ? ` AND l.created_by = $2` : '';
+  const params: any[] = [teamId];
+  if (role !== 'admin' && userId) params.push(userId);
+
   const result = await query(
     `SELECT
        (SELECT COUNT(*)::int FROM contacts ct
           JOIN lookup_companies lc ON lc.company_id = ct.company_id
           JOIN lookups l ON l.id = lc.lookup_id
-          WHERE l.team_id = $1) AS total_leads,
+          WHERE l.team_id = $1 ${extraCondition}) AS total_leads,
        (SELECT COUNT(DISTINCT lc.lookup_id)::int FROM lookup_companies lc
           JOIN lookups l ON l.id = lc.lookup_id
-          WHERE l.team_id = $1
+          WHERE l.team_id = $1 ${extraCondition}
             AND EXISTS (SELECT 1 FROM contacts ct WHERE ct.company_id = lc.company_id)) AS campaigns_with_leads,
        (SELECT COUNT(*)::int FROM contacts ct
           JOIN lookup_companies lc ON lc.company_id = ct.company_id
           JOIN lookups l ON l.id = lc.lookup_id
-          WHERE l.team_id = $1 AND ct.email IS NOT NULL AND ct.email <> '') AS leads_with_email,
+          WHERE l.team_id = $1 ${extraCondition} AND ct.email IS NOT NULL AND ct.email <> '') AS leads_with_email,
        (SELECT COUNT(*)::int FROM contacts ct
           JOIN lookup_companies lc ON lc.company_id = ct.company_id
           JOIN lookups l ON l.id = lc.lookup_id
-          WHERE l.team_id = $1 AND ct.phone IS NOT NULL AND ct.phone <> '') AS leads_with_phone`,
-    [teamId]
+          WHERE l.team_id = $1 ${extraCondition} AND ct.phone IS NOT NULL AND ct.phone <> '') AS leads_with_phone`,
+    params
   );
   return result.rows[0];
 }

@@ -8,6 +8,7 @@ import {
   loginUser,
   generateTwoFASecret,
   saveTwoFASetup,
+  saveEmailTwoFASetup,
   getTwoFADetails,
   verifyTOTPToken,
   generateAccessToken,
@@ -15,6 +16,14 @@ import {
   getUserById,
   disableTwoFAForUser,
   comparePassword,
+  requestPasswordReset,
+  resetPasswordWithToken,
+  issueEmailTwoFACode,
+  verifyEmailTwoFACode,
+  issueEmailTwoFASetupCode,
+  verifyEmailTwoFASetupCode,
+  startSignupOTP,
+  verifyAndFinalizeSignup,
 } from '../services/auth.service';
 import { query } from '../config/database';
 
@@ -30,7 +39,7 @@ export async function register(req: Request, res: Response, next: NextFunction) 
     }
 
     const user = await registerUser({ email, password, teamName, firstName, lastName });
-    const accessToken = generateAccessToken(user.id, user.email, user.teamId);
+    const accessToken = generateAccessToken(user.id, user.email, user.teamId, user.role);
     const refreshToken = generateRefreshToken(user.id);
 
     sendResponse(res, 201, {
@@ -57,9 +66,24 @@ export async function login(req: Request, res: Response, next: NextFunction) {
       const tempToken = randomToken(24);
       await setSessionData(
         `2fa:${tempToken}`,
-        { userId: user.id, email: user.email, teamId: user.teamId, teamName: user.teamName },
+        { userId: user.id, email: user.email, teamId: user.teamId, teamName: user.teamName, role: user.role },
         300
       );
+
+      // Email-method 2FA: actually mail a 6-digit code now. The verify
+      // endpoint compares against this code instead of a TOTP secret.
+      if (user.twoFAMethod === 'email') {
+        try {
+          await issueEmailTwoFACode(tempToken, user.id, user.email);
+        } catch (err: any) {
+          // Surface a clear error so the UI can fall back rather than
+          // showing a permanent loading state.
+          throw new AppError(
+            `Could not send 2FA code: ${err.message || 'email service unavailable'}`,
+            503
+          );
+        }
+      }
 
       sendResponse(res, 200, {
         message: '2FA verification required',
@@ -112,19 +136,50 @@ export async function setupTwoFA(req: Request, res: Response, next: NextFunction
       throw new AppError('Invalid 2FA method', 400);
     }
 
-    const { secret, qrCode, backupCodes } = await generateTwoFASecret(email);
-
+    // Backup codes are shown to the user once on setup completion, regardless
+    // of method — they unlock the account if they lose access to authenticator
+    // app or email.
+    const backupCodes = Array.from({ length: 10 }, () =>
+      Math.random().toString(36).substring(2, 10).toUpperCase()
+    );
     const setupToken = randomToken(24);
+
+    if (method === 'authenticator') {
+      const { secret, qrCode } = await generateTwoFASecret(email);
+      await setSessionData(
+        `2fa:setup:${setupToken}`,
+        { secret, backupCodes, method, userId },
+        900
+      );
+      sendResponse(res, 200, {
+        message: '2FA setup initiated',
+        setupToken,
+        qrCode,
+        backupCodes,
+        method,
+      });
+      return;
+    }
+
+    // Email method: no TOTP secret. We send a 6-digit code to the user's
+    // email to confirm they actually receive at that address before flipping
+    // the flag.
     await setSessionData(
       `2fa:setup:${setupToken}`,
-      { secret, backupCodes, method, userId },
+      { backupCodes, method, userId },
       900
     );
-
+    try {
+      await issueEmailTwoFASetupCode(setupToken, userId, email);
+    } catch (err: any) {
+      throw new AppError(
+        `Could not send setup code: ${err.message || 'email service unavailable'}`,
+        503
+      );
+    }
     sendResponse(res, 200, {
-      message: '2FA setup initiated',
+      message: 'A 6-digit code has been sent to your email. Enter it to enable 2FA.',
       setupToken,
-      qrCode,
       backupCodes,
       method,
     });
@@ -142,7 +197,7 @@ export async function verifyTwoFASetup(req: Request, res: Response, next: NextFu
     }
 
     const setupData = await getRedisJSON<{
-      secret: string;
+      secret?: string;
       backupCodes: string[];
       method: 'authenticator' | 'email';
       userId: string;
@@ -152,10 +207,20 @@ export async function verifyTwoFASetup(req: Request, res: Response, next: NextFu
       throw new AppError('Invalid or expired setup token', 400);
     }
 
-    const isValid = verifyTOTPToken(setupData.secret, code);
+    let isValid = false;
+    if (setupData.method === 'email') {
+      isValid = await verifyEmailTwoFASetupCode(setupToken, userId, code);
+    } else {
+      if (!setupData.secret) throw new AppError('Setup secret missing', 400);
+      isValid = verifyTOTPToken(setupData.secret, code);
+    }
     if (!isValid) throw new AppError('Invalid verification code', 400);
 
-    await saveTwoFASetup(userId, setupData.secret, setupData.backupCodes, setupData.method);
+    if (setupData.method === 'email') {
+      await saveEmailTwoFASetup(userId, setupData.backupCodes);
+    } else {
+      await saveTwoFASetup(userId, setupData.secret!, setupData.backupCodes, setupData.method);
+    }
     await deleteRedis(`2fa:setup:${setupToken}`);
 
     sendResponse(res, 200, {
@@ -179,14 +244,20 @@ export async function verifyTwoFALogin(req: Request, res: Response, next: NextFu
     const parsed = JSON.parse(tempData);
 
     const twoFADetails = await getTwoFADetails(parsed.userId);
-    if (!twoFADetails || !twoFADetails.secret) {
-      throw new AppError('2FA not configured', 400);
-    }
+    if (!twoFADetails) throw new AppError('2FA not configured', 400);
 
-    const isValid = verifyTOTPToken(twoFADetails.secret, code);
+    // Dispatch by method: authenticator-app compares against TOTP secret;
+    // email compares against the 6-digit code we mailed during /login.
+    let isValid = false;
+    if (twoFADetails.twoFAMethod === 'email') {
+      isValid = await verifyEmailTwoFACode(tempToken, parsed.userId, code);
+    } else {
+      if (!twoFADetails.secret) throw new AppError('2FA not configured', 400);
+      isValid = verifyTOTPToken(twoFADetails.secret, code);
+    }
     if (!isValid) throw new AuthError('Invalid 2FA code');
 
-    const accessToken = generateAccessToken(parsed.userId, parsed.email, parsed.teamId);
+    const accessToken = generateAccessToken(parsed.userId, parsed.email, parsed.teamId, parsed.role);
     const refreshToken = generateRefreshToken(parsed.userId);
 
     sendResponse(res, 200, {
@@ -196,6 +267,7 @@ export async function verifyTwoFALogin(req: Request, res: Response, next: NextFu
         email: parsed.email,
         teamName: parsed.teamName,
         teamId: parsed.teamId,
+        role: parsed.role,
         twoFAEnabled: true,
       },
       accessToken,
@@ -218,6 +290,71 @@ export async function disableTwoFA(req: Request, res: Response, next: NextFuncti
 
     await disableTwoFAForUser(userId);
     sendResponse(res, 200, { message: '2FA disabled successfully' });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function forgotPassword(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { email } = req.body || {};
+    if (typeof email !== 'string' || !email.trim()) {
+      throw new AppError('email is required', 400);
+    }
+    // Service is silent about whether the email exists — same response either way.
+    await requestPasswordReset(email);
+    sendResponse(res, 200, {
+      message: 'If that email is registered, a reset link has been sent.',
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function resetPassword(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { token, newPassword } = req.body || {};
+    if (typeof token !== 'string' || typeof newPassword !== 'string') {
+      throw new AppError('token and newPassword are required', 400);
+    }
+    await resetPasswordWithToken(token, newPassword);
+    sendResponse(res, 200, { message: 'Password updated. You can now sign in.' });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function startRegister(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { email, password, teamName, firstName, lastName } = req.body || {};
+    if (!email || !password || !teamName) {
+      throw new AppError('Email, password, and team name are required', 400);
+    }
+    const { otpToken } = await startSignupOTP({ email, password, teamName, firstName, lastName });
+    sendResponse(res, 200, {
+      message: 'Verification code sent to your email.',
+      otpToken,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function verifyRegister(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { otpToken, code } = req.body || {};
+    if (typeof otpToken !== 'string' || typeof code !== 'string') {
+      throw new AppError('otpToken and code are required', 400);
+    }
+    const user = await verifyAndFinalizeSignup(otpToken, code);
+    const accessToken = generateAccessToken(user.id, user.email, user.teamId, user.role);
+    const refreshToken = generateRefreshToken(user.id);
+    sendResponse(res, 201, {
+      message: 'Account created successfully',
+      user,
+      accessToken,
+      refreshToken,
+    });
   } catch (err) {
     next(err);
   }

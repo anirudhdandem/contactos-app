@@ -16,3 +16,4 @@ coverage/
 .cache/
 .uploads/
 backend/uploads/
+dump.rdb

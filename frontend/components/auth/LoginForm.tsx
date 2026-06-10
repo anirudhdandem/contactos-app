@@ -2,8 +2,9 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import toast from 'react-hot-toast';
-import { Mail, Lock, ArrowRight } from 'lucide-react';
+import { Mail, Lock, ArrowRight, KeyRound } from 'lucide-react';
 import { Button } from '@/components/common/Button';
 import { Input } from '@/components/common/Input';
 import { Card } from '@/components/common/Card';
@@ -12,7 +13,10 @@ import { useAuthStore } from '@/store/authStore';
 import { validateLogin, validateRegister } from '@/lib/validation';
 import { APP_NAME } from '@/lib/constants';
 
-type Mode = 'login' | 'register';
+// login = email/password form
+// register = email/password/team form -> POSTs to /register/start -> moves to otp
+// otp = 6-digit code -> POSTs to /register/verify -> signs the user in
+type Mode = 'login' | 'register' | 'otp';
 
 interface LoginResponse {
   user?: any;
@@ -21,6 +25,10 @@ interface LoginResponse {
   twoFARequired?: boolean;
   twoFAMethod?: 'authenticator' | 'email';
   tempToken?: string;
+}
+
+interface StartRegisterResponse {
+  otpToken: string;
 }
 
 export function LoginForm() {
@@ -34,6 +42,8 @@ export function LoginForm() {
   const [teamName, setTeamName] = useState('');
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
+  const [otpToken, setOtpToken] = useState<string | null>(null);
+  const [otpCode, setOtpCode] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -41,13 +51,15 @@ export function LoginForm() {
     e.preventDefault();
     setError(null);
 
-    const validationError =
-      mode === 'login'
-        ? validateLogin(email, password)
-        : validateRegister(email, password, teamName);
-    if (validationError) {
-      setError(validationError);
-      return;
+    if (mode !== 'otp') {
+      const validationError =
+        mode === 'login'
+          ? validateLogin(email, password)
+          : validateRegister(email, password, teamName);
+      if (validationError) {
+        setError(validationError);
+        return;
+      }
     }
 
     setLoading(true);
@@ -68,13 +80,27 @@ export function LoginForm() {
           toast.success('Welcome back');
           router.push('/dashboard');
         }
-      } else {
-        const res = await apiClient.post<LoginResponse>('/auth/register', {
+      } else if (mode === 'register') {
+        const res = await apiClient.post<StartRegisterResponse>('/auth/register/start', {
           email: email.trim(),
           password,
           teamName: teamName.trim(),
           firstName: firstName.trim() || undefined,
           lastName: lastName.trim() || undefined,
+        });
+        setOtpToken(res.otpToken);
+        setMode('otp');
+        toast.success(`We sent a 6-digit code to ${email.trim()}`);
+      } else {
+        // otp
+        if (!otpToken) throw new Error('No verification session — restart signup');
+        if (otpCode.length !== 6) {
+          setError('Enter the 6-digit code from your email');
+          return;
+        }
+        const res = await apiClient.post<LoginResponse>('/auth/register/verify', {
+          otpToken,
+          code: otpCode,
         });
         if (res.user && res.accessToken && res.refreshToken) {
           setAuth(res.user, res.accessToken, res.refreshToken);
@@ -89,43 +115,54 @@ export function LoginForm() {
     }
   }
 
+  const heading =
+    mode === 'login'
+      ? `Welcome back to ${APP_NAME}`
+      : mode === 'register'
+        ? `Create your ${APP_NAME} team`
+        : 'Confirm your email';
+  const sub =
+    mode === 'login'
+      ? 'Sign in to access your lookups and contacts'
+      : mode === 'register'
+        ? "We'll email a 6-digit code to confirm your address"
+        : `Enter the 6-digit code we sent to ${email}`;
+
   return (
     <Card padding="lg" className="w-full max-w-md">
       <div className="text-center mb-8">
         <div className="inline-flex w-11 h-11 items-center justify-center rounded-xl bg-brand-600 text-white font-semibold mb-4">
           C
         </div>
-        <h1 className="text-xl font-semibold text-gray-900">
-          {mode === 'login' ? `Welcome back to ${APP_NAME}` : `Create your ${APP_NAME} team`}
-        </h1>
-        <p className="text-sm text-gray-500 mt-1">
-          {mode === 'login'
-            ? 'Sign in to access your lookups and contacts'
-            : 'Start finding contacts in minutes'}
-        </p>
+        <h1 className="text-xl font-semibold text-gray-900">{heading}</h1>
+        <p className="text-sm text-gray-500 mt-1">{sub}</p>
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-4">
-        <Input
-          label="Email"
-          type="email"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          placeholder="you@company.com"
-          leftIcon={<Mail className="w-4 h-4" />}
-          autoComplete="email"
-          required
-        />
-        <Input
-          label="Password"
-          type="password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          placeholder={mode === 'login' ? 'Your password' : 'Min. 8 characters'}
-          leftIcon={<Lock className="w-4 h-4" />}
-          autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-          required
-        />
+        {mode !== 'otp' && (
+          <>
+            <Input
+              label="Email"
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="you@blostem.com"
+              leftIcon={<Mail className="w-4 h-4" />}
+              autoComplete="email"
+              required
+            />
+            <Input
+              label="Password"
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder={mode === 'login' ? 'Your password' : 'Min. 8 characters'}
+              leftIcon={<Lock className="w-4 h-4" />}
+              autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+              required
+            />
+          </>
+        )}
 
         {mode === 'register' && (
           <>
@@ -133,7 +170,7 @@ export function LoginForm() {
               label="Team name"
               value={teamName}
               onChange={(e) => setTeamName(e.target.value)}
-              placeholder="Acme Inc."
+              placeholder="Blostem"
               required
             />
             <div className="grid grid-cols-2 gap-3">
@@ -153,6 +190,31 @@ export function LoginForm() {
           </>
         )}
 
+        {mode === 'otp' && (
+          <Input
+            label="6-digit code"
+            value={otpCode}
+            onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+            placeholder="123456"
+            leftIcon={<KeyRound className="w-4 h-4" />}
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            autoFocus
+            required
+          />
+        )}
+
+        {mode === 'login' && (
+          <div className="text-right">
+            <Link
+              href="/forgot-password"
+              className="text-xs font-medium text-brand-600 hover:text-brand-700"
+            >
+              Forgot password?
+            </Link>
+          </div>
+        )}
+
         {error && (
           <div className="rounded-lg border border-red-100 bg-red-50 px-3 py-2 text-sm text-red-700">
             {error}
@@ -165,7 +227,7 @@ export function LoginForm() {
           rightIcon={<ArrowRight className="w-4 h-4" />}
           className="w-full"
         >
-          {mode === 'login' ? 'Sign in' : 'Create account'}
+          {mode === 'login' ? 'Sign in' : mode === 'register' ? 'Send code' : 'Verify and continue'}
         </Button>
       </form>
 
@@ -184,7 +246,7 @@ export function LoginForm() {
               Create one
             </button>
           </>
-        ) : (
+        ) : mode === 'register' ? (
           <>
             Already have an account?{' '}
             <button
@@ -198,6 +260,19 @@ export function LoginForm() {
               Sign in
             </button>
           </>
+        ) : (
+          <button
+            type="button"
+            className="text-brand-600 hover:text-brand-700 font-medium"
+            onClick={() => {
+              setMode('register');
+              setOtpToken(null);
+              setOtpCode('');
+              setError(null);
+            }}
+          >
+            Use a different email
+          </button>
         )}
       </div>
     </Card>

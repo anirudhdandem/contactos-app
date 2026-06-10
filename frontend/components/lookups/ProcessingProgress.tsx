@@ -20,7 +20,9 @@ export function ProcessingProgress({
 }) {
   const [progress, setProgress] = useState<CampaignProgress | null>(initial || null);
   const [error, setError] = useState<string | null>(null);
+  const [logs, setLogs] = useState<{ id: number; message: string; type: string }[]>([]);
   const completedNotified = useRef(false);
+  const logsEndRef = useRef<HTMLDivElement>(null);
 
   // Stash latest onComplete in a ref so the polling effect only depends on campaignId.
   const onCompleteRef = useRef(onComplete);
@@ -60,6 +62,33 @@ export function ProcessingProgress({
       if (timer) clearTimeout(timer);
     };
   }, [campaignId]);
+
+  useEffect(() => {
+    let es: EventSource | null = null;
+    
+    // Auto-scroll logs
+    if (logsEndRef.current) {
+      logsEndRef.current.scrollIntoView({ behavior: 'smooth' });
+    }
+    
+    if (!es) {
+      const url = `${process.env.NEXT_PUBLIC_API_URL}/lookups/${campaignId}/live`;
+      es = new EventSource(url, { withCredentials: true });
+      
+      es.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data);
+          setLogs((prev) => [...prev, { id: Date.now(), ...data }]);
+        } catch (e) {
+          // ignore parsing errors
+        }
+      };
+    }
+    
+    return () => {
+      if (es) es.close();
+    };
+  }, [campaignId, logs.length]);
 
   if (!progress && !error) {
     return (
@@ -126,6 +155,28 @@ export function ProcessingProgress({
             {p.errorMessage}
           </div>
         )}
+
+        <div className="mt-4">
+          <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">Live Activity Feed</h4>
+          <div className="h-48 overflow-y-auto rounded-lg bg-gray-900 p-3 text-xs font-mono text-gray-300">
+            {logs.length === 0 ? (
+              <div className="text-gray-500 italic">Waiting for activity...</div>
+            ) : (
+              <div className="space-y-1.5">
+                {logs.map((log) => (
+                  <div key={log.id} className={cn(
+                    "break-words",
+                    log.type === 'success' ? 'text-emerald-400' : 'text-gray-300'
+                  )}>
+                    <span className="text-gray-500 mr-2">[{new Date(log.id).toLocaleTimeString()}]</span>
+                    {log.message}
+                  </div>
+                ))}
+                <div ref={logsEndRef} />
+              </div>
+            )}
+          </div>
+        </div>
       </div>
     </Card>
   );

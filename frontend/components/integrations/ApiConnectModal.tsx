@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
-import { ExternalLink, Info, KeyRound } from 'lucide-react';
+import { ExternalLink, Info, KeyRound, Mail } from 'lucide-react';
 import { Modal } from '@/components/common/Modal';
 import { Button } from '@/components/common/Button';
 import { Input } from '@/components/common/Input';
@@ -32,33 +32,42 @@ const DEFAULT_HELP: ServiceKeyHelp = {
 export function ApiConnectModal({
   open,
   service,
-  isUpdate,
   onClose,
   onSaved,
 }: {
   open: boolean;
   service: string | null;
-  isUpdate: boolean;
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const [accountEmail, setAccountEmail] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (!open) setApiKey('');
+    if (!open) {
+      setAccountEmail('');
+      setApiKey('');
+    }
   }, [open]);
 
   async function submit() {
     if (!service) return;
+    if (!accountEmail.trim()) {
+      toast.error('Enter the account email for this key');
+      return;
+    }
     if (!apiKey.trim()) {
       toast.error('Enter an API key');
       return;
     }
     setSaving(true);
     try {
-      await apiClient.post(`/integrations/${service}`, { apiKey: apiKey.trim() });
-      toast.success(isUpdate ? 'API key updated' : 'Integration connected');
+      await apiClient.post(`/integrations/${service}`, {
+        accountEmail: accountEmail.trim(),
+        apiKey: apiKey.trim(),
+      });
+      toast.success('API key added');
       onSaved();
     } catch (err) {
       toast.error(getApiError(err));
@@ -75,15 +84,15 @@ export function ApiConnectModal({
     <Modal
       open={open && !!service}
       onClose={() => !saving && onClose()}
-      title={isUpdate ? `Rotate ${label} key` : `Connect ${label}`}
-      description="Your key is encrypted at rest and validated against the provider before saving."
+      title={`Add ${label} key`}
+      description="Add the provider account email and its API key. You can add several keys per provider — when one runs out of credits, the next one is used automatically."
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={saving}>
             Cancel
           </Button>
           <Button onClick={submit} loading={saving}>
-            {isUpdate ? 'Update key' : 'Connect'}
+            Add key
           </Button>
         </>
       }
@@ -97,7 +106,8 @@ export function ApiConnectModal({
             <div className="flex-1 min-w-0">
               <p className="text-sm font-medium text-gray-900">Don&apos;t have a key yet?</p>
               <p className="text-xs text-gray-600 mt-0.5">
-                Open the {label} dashboard, sign in, and copy your API credentials from the API settings page.
+                Open the {label} dashboard, sign in, and copy your API credentials from the API
+                settings page.
               </p>
               <a
                 href={loginUrl}
@@ -118,6 +128,16 @@ export function ApiConnectModal({
             <span>{help.hint}</span>
           </div>
         )}
+
+        <Input
+          label="Account email"
+          type="email"
+          value={accountEmail}
+          onChange={(e) => setAccountEmail(e.target.value)}
+          placeholder={`The email you used to sign up for ${label}`}
+          leftIcon={<Mail className="w-4 h-4" />}
+          autoComplete="off"
+        />
 
         <Input
           label={help.label}

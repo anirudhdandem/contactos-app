@@ -10,13 +10,37 @@ import { EmptyState } from '@/components/common/EmptyState';
 import { FullPageSpinner } from '@/components/common/Spinner';
 import { LookupCard } from '@/components/lookups/LookupCard';
 import { useFetch } from '@/hooks/useFetch';
+import { useAuthStore } from '@/store/authStore';
 import type { Campaign } from '@/types';
 
+interface CreatorOption {
+  id: string;
+  email: string;
+  name: string;
+}
+
 export default function LookupsPage() {
+  const user = useAuthStore((s) => s.user);
+  const isAdmin = user?.role === 'admin';
+
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
+  const [creator, setCreator] = useState('');
 
-  const { data, loading, error } = useFetch<{ campaigns: Campaign[] }>('/lookups');
+  // The lookups query string gains ?creator=<userId> when an admin picks a
+  // creator from the dropdown. The backend ignores it for non-admins, so we
+  // can safely always include it.
+  const lookupsUrl = creator ? `/lookups?creator=${creator}` : '/lookups';
+  const { data, loading, error } = useFetch<{ campaigns: Campaign[] }>(
+    lookupsUrl,
+    [creator]
+  );
+
+  // Admin-only: feed the dropdown with everyone on the team who has actually
+  // created a lookup. Non-admin sessions never call this endpoint.
+  const creatorsQ = useFetch<{ creators: CreatorOption[] }>(
+    isAdmin ? '/lookups/creators' : null
+  );
 
   const filtered = useMemo(() => {
     const list = data?.campaigns || [];
@@ -63,6 +87,21 @@ export default function LookupsPage() {
             ]}
           />
         </div>
+        {isAdmin && (
+          <div className="w-56">
+            <Select
+              value={creator}
+              onChange={(e) => setCreator(e.target.value)}
+              options={[
+                { value: '', label: 'All creators' },
+                ...((creatorsQ.data?.creators || []).map((c) => ({
+                  value: c.id,
+                  label: c.name,
+                }))),
+              ]}
+            />
+          </div>
+        )}
       </div>
 
       {loading ? (

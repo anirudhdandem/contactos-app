@@ -24,10 +24,6 @@ export function formatDate(date: string | Date, formatStr = 'MMM d, yyyy'): stri
 export const SOURCE_LABEL: Record<string, string> = {
   hunter: 'Hunter',
   snov: 'Snov.io',
-  proxycurl: 'ProxyCurl',
-  lusha: 'Lusha',
-  datagma: 'Datagma',
-  skrapp: 'Skrapp',
   apollo: 'Apollo',
   none: 'No source',
 };
@@ -35,10 +31,6 @@ export const SOURCE_LABEL: Record<string, string> = {
 export const SOURCE_COLOR: Record<string, string> = {
   hunter: 'bg-amber-50 text-amber-700 ring-amber-600/20',
   snov: 'bg-sky-50 text-sky-700 ring-sky-600/20',
-  proxycurl: 'bg-teal-50 text-teal-700 ring-teal-600/20',
-  lusha: 'bg-rose-50 text-rose-700 ring-rose-600/20',
-  datagma: 'bg-indigo-50 text-indigo-700 ring-indigo-600/20',
-  skrapp: 'bg-fuchsia-50 text-fuchsia-700 ring-fuchsia-600/20',
   apollo: 'bg-violet-50 text-violet-700 ring-violet-600/20',
   none: 'bg-gray-50 text-gray-600 ring-gray-500/20',
 };

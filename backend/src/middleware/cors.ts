@@ -2,7 +2,7 @@ import { CorsOptions } from 'cors';
 
 export const corsConfig: CorsOptions = {
   origin: (origin, callback) => {
-    const allowed = (process.env.FRONTEND_URL || 'http://localhost:3000')
+    const allowed = (process.env.FRONTEND_URL!)
       .split(',')
       .map((s) => s.trim());
     if (!origin || allowed.includes(origin)) {

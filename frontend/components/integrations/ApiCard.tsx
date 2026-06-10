@@ -2,11 +2,11 @@
 
 import { useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
-  Circle,
   ExternalLink,
-  KeyRound,
   Plug,
+  Plus,
   RefreshCw,
   Trash2,
 } from 'lucide-react';
@@ -21,25 +21,83 @@ import {
   SERVICE_LOGIN_URLS,
 } from '@/lib/constants';
 import { formatRelative } from '@/lib/utils';
-import type { Integration } from '@/types';
+import type { CredentialSlot, ServiceIntegration } from '@/types';
 
 export function ApiCard({
-  integration,
-  onConnect,
+  service,
+  onAddKey,
   onChanged,
 }: {
-  integration: Integration;
-  onConnect: () => void;
+  service: ServiceIntegration;
+  onAddKey: () => void;
   onChanged: () => void;
 }) {
+  const label = SERVICE_LABELS[service.serviceName] || service.serviceName;
+  const description = SERVICE_DESCRIPTIONS[service.serviceName];
+  const loginUrl = SERVICE_LOGIN_URLS[service.serviceName];
+  const hasKeys = service.keys.length > 0;
+
+  return (
+    <Card padding="md">
+      <div className="flex items-start gap-3 min-w-0">
+        <div className="w-11 h-11 rounded-xl bg-gray-100 text-gray-700 flex items-center justify-center font-semibold shrink-0">
+          {label.slice(0, 2).toUpperCase()}
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-semibold text-gray-900">{label}</p>
+          {description && (
+            <p className="text-xs text-gray-500 mt-0.5">{description}</p>
+          )}
+          <p className="text-xs text-gray-500 mt-1.5">
+            {hasKeys
+              ? `${service.keys.length} key${service.keys.length === 1 ? '' : 's'} connected`
+              : 'No keys connected'}
+          </p>
+        </div>
+      </div>
+
+      {hasKeys && (
+        <ul className="mt-4 space-y-2">
+          {service.keys.map((key) => (
+            <KeyRow key={key.id} keyRow={key} onChanged={onChanged} />
+          ))}
+        </ul>
+      )}
+
+      <div className="mt-4 flex items-center justify-between gap-3 pt-4 border-t border-gray-100">
+        {loginUrl && (
+          <a
+            href={loginUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1 text-xs font-medium text-gray-500 hover:text-brand-600"
+          >
+            Get an API key
+            <ExternalLink className="w-3 h-3" />
+          </a>
+        )}
+        <Button
+          size="sm"
+          onClick={onAddKey}
+          leftIcon={hasKeys ? <Plus className="w-3.5 h-3.5" /> : <Plug className="w-3.5 h-3.5" />}
+          className="ml-auto"
+        >
+          {hasKeys ? 'Add another key' : 'Connect'}
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
+function KeyRow({ keyRow, onChanged }: { keyRow: CredentialSlot; onChanged: () => void }) {
   const [toggling, setToggling] = useState(false);
-  const [disconnecting, setDisconnecting] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
-  async function toggleActive(next: boolean) {
+  async function toggle(next: boolean) {
     setToggling(true);
     try {
-      await apiClient.patch(`/integrations/${integration.serviceName}`, { isActive: next });
+      await apiClient.patch(`/integrations/credentials/${keyRow.id}`, { isActive: next });
       onChanged();
     } catch (err) {
       toast.error(getApiError(err));
@@ -48,23 +106,24 @@ export function ApiCard({
     }
   }
 
-  async function disconnect() {
-    setDisconnecting(true);
+  async function remove() {
+    if (!confirm(`Remove key for ${keyRow.accountEmail}?`)) return;
+    setRemoving(true);
     try {
-      await apiClient.delete(`/integrations/${integration.serviceName}`);
-      toast.success(`${SERVICE_LABELS[integration.serviceName] || integration.serviceName} disconnected`);
+      await apiClient.delete(`/integrations/credentials/${keyRow.id}`);
+      toast.success('Key removed');
       onChanged();
     } catch (err) {
       toast.error(getApiError(err));
     } finally {
-      setDisconnecting(false);
+      setRemoving(false);
     }
   }
 
-  async function refreshUsage() {
+  async function refresh() {
     setRefreshing(true);
     try {
-      await apiClient.post(`/integrations/${integration.serviceName}/refresh`);
+      await apiClient.post(`/integrations/credentials/${keyRow.id}/refresh`);
       toast.success('Usage refreshed');
       onChanged();
     } catch (err) {
@@ -74,172 +133,77 @@ export function ApiCard({
     }
   }
 
-  const label = SERVICE_LABELS[integration.serviceName] || integration.serviceName;
-  const description = SERVICE_DESCRIPTIONS[integration.serviceName];
-  const loginUrl = SERVICE_LOGIN_URLS[integration.serviceName];
-
-  const hasCreditInfo =
-    integration.creditsRemaining != null ||
-    integration.creditsLimit != null ||
-    integration.creditsUsed != null;
+  const remaining = keyRow.creditsRemaining ?? null;
+  const limit = keyRow.creditsLimit ?? null;
+  const used = keyRow.creditsUsed ?? null;
 
   return (
-    <Card padding="md">
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex items-start gap-3 min-w-0">
-          <div className="w-11 h-11 rounded-xl bg-gray-100 text-gray-700 flex items-center justify-center font-semibold shrink-0">
-            {label.slice(0, 2).toUpperCase()}
-          </div>
-          <div className="min-w-0">
-            <p className="text-sm font-semibold text-gray-900">{label}</p>
-            {description && (
-              <p className="text-xs text-gray-500 mt-0.5">{description}</p>
+    <li className="rounded-lg border border-gray-100 bg-gray-50 px-3 py-2.5">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <p className="text-xs font-medium text-gray-900 truncate">{keyRow.accountEmail}</p>
+          <div className="mt-1 flex items-center gap-2 text-[11px]">
+            {keyRow.exhaustedAt ? (
+              <span className="inline-flex items-center gap-1 text-amber-700">
+                <AlertTriangle className="w-3 h-3" /> Credits exhausted
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 text-emerald-700">
+                <CheckCircle2 className="w-3 h-3" /> Active
+              </span>
             )}
-            <div className="mt-2 flex items-center gap-2 text-xs">
-              {integration.isConnected ? (
-                <span className="inline-flex items-center gap-1 text-emerald-700">
-                  <CheckCircle2 className="w-3.5 h-3.5" /> Connected
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1 text-gray-500">
-                  <Circle className="w-3.5 h-3.5" /> Not connected
-                </span>
-              )}
-              {integration.planName && (
-                <span className="text-gray-400">· {integration.planName}</span>
-              )}
-            </div>
+            {keyRow.planName && (
+              <span className="text-gray-400">· {keyRow.planName}</span>
+            )}
           </div>
-        </div>
-      </div>
-
-      {integration.isConnected && (
-        <div className="mt-4 rounded-lg border border-gray-100 bg-gray-50 px-3.5 py-3">
-          {hasCreditInfo ? (
-            <CreditUsage integration={integration} />
+          {remaining != null ? (
+            <p className="mt-1 text-[11px] text-gray-600 tabular-nums">
+              {remaining.toLocaleString()} credits remaining
+              {used != null && limit != null && (
+                <span className="text-gray-400">
+                  {' '}
+                  ({used.toLocaleString()}/{limit.toLocaleString()} used)
+                </span>
+              )}
+            </p>
           ) : (
-            <p className="text-xs text-gray-500">
-              No credit info available from this provider. The key is valid and active.
-            </p>
+            <p className="mt-1 text-[11px] text-gray-500">Credits: unknown</p>
           )}
-          {integration.usageRefreshedAt && (
-            <p className="text-[11px] text-gray-400 mt-2">
-              Updated {formatRelative(integration.usageRefreshedAt)}
+          {keyRow.usageRefreshedAt && (
+            <p className="text-[10px] text-gray-400 mt-0.5">
+              Updated {formatRelative(keyRow.usageRefreshedAt)}
             </p>
           )}
         </div>
-      )}
-
-      <div className="mt-4 flex items-center justify-between gap-3 pt-4 border-t border-gray-100">
-        {integration.isConnected ? (
-          <>
-            <Toggle
-              checked={integration.isActive}
-              onChange={toggleActive}
-              disabled={toggling}
-              label="Active"
-            />
-            <div className="flex items-center gap-1.5">
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={refreshUsage}
-                loading={refreshing}
-                leftIcon={<RefreshCw className="w-3.5 h-3.5" />}
-                aria-label="Refresh usage"
-              >
-                Refresh
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={onConnect}
-                leftIcon={<KeyRound className="w-3.5 h-3.5" />}
-              >
-                Rotate
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={disconnect}
-                loading={disconnecting}
-                leftIcon={<Trash2 className="w-3.5 h-3.5" />}
-              >
-                Disconnect
-              </Button>
-            </div>
-          </>
-        ) : (
-          <>
-            {loginUrl && (
-              <a
-                href={loginUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 text-xs font-medium text-gray-500 hover:text-brand-600"
-              >
-                Get an API key
-                <ExternalLink className="w-3 h-3" />
-              </a>
-            )}
-            <Button
-              size="sm"
-              onClick={onConnect}
-              leftIcon={<Plug className="w-3.5 h-3.5" />}
-              className="ml-auto"
-            >
-              Connect
-            </Button>
-          </>
-        )}
-      </div>
-    </Card>
-  );
-}
-
-function CreditUsage({ integration }: { integration: Integration }) {
-  const used = integration.creditsUsed ?? null;
-  const remaining = integration.creditsRemaining ?? null;
-  const limit = integration.creditsLimit ?? null;
-
-  let percent: number | null = null;
-  if (limit && used != null) {
-    percent = Math.min(100, Math.round((used / limit) * 100));
-  } else if (limit && remaining != null) {
-    percent = Math.min(100, Math.round(((limit - remaining) / limit) * 100));
-  }
-
-  return (
-    <div>
-      <div className="flex items-center justify-between text-xs text-gray-700">
-        <span className="font-medium">
-          {remaining != null
-            ? `${remaining.toLocaleString()} credits remaining`
-            : 'Credits remaining: unknown'}
-        </span>
-        {used != null && limit != null && (
-          <span className="text-gray-500 tabular-nums">
-            {used.toLocaleString()} / {limit.toLocaleString()}
-          </span>
-        )}
-        {used != null && limit == null && (
-          <span className="text-gray-500 tabular-nums">{used.toLocaleString()} used</span>
-        )}
-      </div>
-      {percent != null && (
-        <div className="mt-2 h-1.5 w-full rounded-full bg-gray-200 overflow-hidden">
-          <div
-            className={
-              percent >= 90
-                ? 'h-full bg-red-500'
-                : percent >= 70
-                  ? 'h-full bg-amber-500'
-                  : 'h-full bg-brand-500'
-            }
-            style={{ width: `${percent}%` }}
+        <div className="flex items-center gap-1 shrink-0">
+          <Toggle
+            checked={keyRow.isActive}
+            onChange={toggle}
+            disabled={toggling}
+            label=""
           />
         </div>
-      )}
-    </div>
+      </div>
+      <div className="mt-2 flex items-center gap-1 justify-end">
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={refresh}
+          loading={refreshing}
+          leftIcon={<RefreshCw className="w-3 h-3" />}
+        >
+          Refresh
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={remove}
+          loading={removing}
+          leftIcon={<Trash2 className="w-3 h-3" />}
+        >
+          Remove
+        </Button>
+      </div>
+    </li>
   );
 }

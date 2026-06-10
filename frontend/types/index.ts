@@ -7,6 +7,7 @@ export interface User {
   lastName?: string;
   twoFAEnabled: boolean;
   twoFAMethod?: 'authenticator' | 'email';
+  role: 'admin' | 'user';
 }
 
 export interface Campaign {
@@ -16,7 +17,7 @@ export interface Campaign {
   description?: string;
   csv_file_url: string;
   csv_row_count: number;
-  status: 'pending' | 'processing' | 'complete' | 'error';
+  status: 'pending' | 'processing' | 'complete' | 'error' | 'cancelled';
   processing_mode: 'bulk' | 'custom';
   phone_numbers_enabled: boolean;
   created_at: string;
@@ -29,6 +30,8 @@ export interface Campaign {
     matched_at_creation: number;
     with_contacts_now: number;
   };
+  creator_name?: string;
+  creator_email?: string;
 }
 
 // Alias for the new vocabulary. Same shape as Campaign; the rename is UI-only for now.
@@ -39,13 +42,30 @@ export interface Company {
   name: string;
   url?: string | null;
   domain?: string | null;
+  domain_source?: string | null;
   segment?: string | null;
   industry?: string | null;
   metadata?: any;
   contact_count?: number;
   matched_from_internal?: boolean;
   requested_role?: string | null;
+  internal_count?: number;
+  external_count?: number;
+  last_verified_at?: string | null;
+  roles?: string[];
   contacts?: Contact[];
+  /**
+   * Titles the waterfall observed at this company while searching for the
+   * requested role. Populated by the backend when no contact matched, so the
+   * UI can offer "other roles available" chips.
+   */
+  discovered_titles?: string[] | null;
+  /**
+   * Most recent lookup that included this company. Used by the company
+   * detail page when the user clicks an available-role chip — the
+   * /lookups/:id/companies/:companyId/enrich endpoint is lookup-scoped.
+   */
+  enrichable_via_lookup_id?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -95,18 +115,31 @@ export interface TeamMember {
   created_at: string;
 }
 
-export interface Integration {
+// One stored API key slot for a provider. A team can have several of these per
+// service (e.g. two Apollo accounts) and the backend rotates between them.
+export interface CredentialSlot {
+  id: string;
   serviceName: string;
-  isConnected: boolean;
+  accountEmail: string;
   isActive: boolean;
-  rateLimitRemaining?: number;
-  rateLimitReset?: string;
-  lastUsed?: string;
+  priority: number;
+  exhaustedAt: string | null;
+  rateLimitRemaining?: number | null;
+  rateLimitReset?: string | null;
+  lastUsed?: string | null;
   creditsUsed?: number | null;
   creditsRemaining?: number | null;
   creditsLimit?: number | null;
   planName?: string | null;
   usageRefreshedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// One service "card" — the provider plus all the keys the team has added for it.
+export interface ServiceIntegration {
+  serviceName: string;
+  keys: CredentialSlot[];
 }
 
 export interface CampaignProgress {
